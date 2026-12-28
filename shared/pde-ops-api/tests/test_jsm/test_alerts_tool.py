@@ -15,6 +15,16 @@ class TestJSMOpsAlertsTool(unittest.TestCase):
         self.assertGreaterEqual(result["count"], 1)
         self.assertIsInstance(result["alerts"], list)
 
+    def test_fetch_sends_limit_as_size(self) -> None:
+        # The alerts API ignores `limit` and falls back to 20 results.
+        self.tool._request = Mock(return_value={"values": []})
+
+        self.tool.fetch_open_alerts(limit=100)
+
+        params = self.tool._request.call_args.kwargs["params"]
+        self.assertEqual(params["size"], 100)
+        self.assertNotIn("limit", params)
+
     def test_fetch_closed_alerts_returns_expected_shape(self) -> None:
         result = self.tool.fetch_closed_alerts()
         self.assertTrue(result["success"])

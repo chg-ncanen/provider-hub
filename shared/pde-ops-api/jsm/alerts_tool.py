@@ -310,7 +310,7 @@ class JSMOpsAlertsTool:
     ) -> Dict[str, Any]:
         params: Dict[str, Any] = {"query": query or default_query}
         if limit is not None:
-            params["limit"] = limit
+            params["size"] = limit
         if cursor:
             params["cursor"] = cursor
 
