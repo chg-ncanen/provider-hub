@@ -326,13 +326,16 @@ def main() -> int:
 
     # -- Step 1: list open duplicate contact alerts ----------------------------
     print("Step 1: Fetching open duplicate contact alerts…")
-    list_result = api.list_alerts(
-        query='responders:"PDE" AND status:open',
-        text=DUPLICATE_CONTACT_MESSAGE,
-        limit=100,
+    # list_all_alerts, not list_alerts: the latter returns a single page (the
+    # newest 20), which silently skips every older open alert.
+    open_alerts = api.list_all_alerts(
+        query=api.build_alert_query(
+            base_query='responders:"PDE" AND status:open',
+            text=DUPLICATE_CONTACT_MESSAGE,
+        )
     )
     dup_alerts = [
-        a for a in list_result.get("alerts", [])
+        a for a in open_alerts
         if DUPLICATE_CONTACT_MESSAGE in (a.get("message") or "")
     ]
     print(f"  Found {len(dup_alerts)} duplicate-contact alert(s).")
