@@ -4,6 +4,59 @@ Scope: npm repos (`package.json` + `package-lock.json`). A repo using
 yarn/pnpm needs an equivalent command for each rule below — the principles
 still apply, the literal commands don't.
 
+## Which package are you actually fixing?
+
+First, check `package.json` and `npm ls <vulnerable-pkg>` to see whether the
+vulnerable package is a **direct** dependency or a **transitive** one. Direct:
+follow the rest of this file. Transitive: follow "Transitive vulnerabilities"
+below, then use the rest of this file for any parent bump it leads to.
+
+Also decide whether the repo is an **application** or a **library**. Treat it
+as a library if it is published (no `"private": true`, has `main`/`exports`,
+or has `publishConfig`). The difference matters below: consumers of a library
+ignore its lockfile, and ignore its `overrides`.
+
+## Transitive vulnerabilities
+
+Find the direct dependency (the "parent") that pulls in the vulnerable
+package, then take the **first** route that works:
+
+1. **Parent's existing range already allows a fixed release.** Update the
+   lockfile only: `npm update <parent>` (or `npm update <vulnerable-pkg>` if
+   the parent's range allows it). Do not edit `package.json`.
+2. **A newer parent release carries the fix, same major, but outside the
+   declared range.** Bump the parent (this edits `package.json`).
+3. **The fix needs a parent *major* bump.** Do not bundle it. It gets its own
+   PR, and per the rules below this is a human decision when the parent is a
+   production dependency (ticket **BLOCKED** if the ticket named this alert).
+4. **No parent release fixes it.** Use an `overrides` entry as a last resort
+   (see "Overrides" below).
+
+Rules that apply to every route:
+
+- **Never hand-edit `package-lock.json`, and never delete and regenerate it.**
+  Only npm commands change it.
+- **Do not add a direct dependency just to put a floor under a transitive
+  package.** It adds a package this repo doesn't use and has to maintain.
+- **Libraries:** the lockfile doesn't reach consumers, and neither do
+  `overrides`. For a library, the only fix that reaches consumers is raising
+  the parent's declared floor (route 2, even if route 1 would resolve it
+  locally). An override in a library only protects that library's own
+  installs; say so in the PR body.
+
+### Overrides
+
+- Use only when no parent release fixes the vulnerability.
+- Scope the override to the parent (`"overrides": { "<parent>": { "<pkg>":
+  "^x.y.z" } }`) rather than setting it globally, and use a range, not an
+  exact pin.
+- Treat it like any other forced version (see the cascade note below):
+  production dependency, reachable, and a version outside what normal
+  resolution would produce means flag it in Risks for a human.
+- Every override must have a follow-up Jira ticket to remove it once a parent
+  release fixes it. Put that ticket's key next to the override in the PR
+  body. If you can't create the ticket, say so and treat it as a blocker.
+
 ## Discovery guidance
 
 - **The range in `package.json` is not yours to redraw.** It already
@@ -20,7 +73,10 @@ still apply, the literal commands don't.
     manifest edit) — never `npm install <pkg>@<version>`, which
     unconditionally rewrites the manifest's declared specifier even when
     the old range already covered the target.
-  - **Also raise the declared floor to match, once the resolved version is
+  - **Also raise the declared floor to match (direct dependencies only —
+    for a transitive vulnerability, see "Transitive vulnerabilities": lockfile
+    only unless this is a library or the parent release itself is the fix),
+    once the resolved version is
     known.** After the `npm update` above resolves to a specific patched
     version, also recommend raising `package.json`'s declared minimum to
     that version (e.g. `axios: ^1.12.2` → `^1.19.0`) — *provided this stays
@@ -126,8 +182,13 @@ still apply, the literal commands don't.
 
 - Run `npm update <pkg> [<pkg> ...]` for every package discovery confirmed
   is in-range. Confirm afterward that `package.json` is byte-identical to
-  before — if it changed, something ran an `install` instead of an
-  `update` and needs to be redone.
+  before, except for a floor raise or range bump discovery explicitly
+  called for — if it changed otherwise, something ran an `install` instead
+  of an `update` and needs to be redone. Never hand-edit or regenerate
+  `package-lock.json`.
+- After updating, run `npm ls <vulnerable-pkg>` and confirm **every** copy
+  resolves to a patched version. `npm update <parent>` can leave a nested
+  duplicate behind.
 - Diff the full lockfile against its pre-change state — not just the
   packages discovery named. Enumerate every package whose resolved version
   actually changed (including newly-added nested copies) in
@@ -139,6 +200,10 @@ still apply, the literal commands don't.
   alert the ticket named is actually gone. If one isn't, that's a genuine
   blocker — use the Blocked path rather than opening a PR that doesn't fix
   what it claims to.
+- **State the route taken and why in the PR body**: which package was
+  vulnerable, which parent pulled it in (if transitive), which route from
+  "Transitive vulnerabilities" was used, and why earlier routes didn't apply.
+  For an override, include the removal ticket key.
 - If discovery flagged a **production/runtime** package as needing a *real
   major-version* bump (a genuine breaking-change signal — not just a 0.x
   package's same-major-line move), do not implement that part yourself — it

@@ -136,8 +136,9 @@ ever adds guidance, it never gates or blocks the ticket.
 
 Before touching `$REPOS_DIR` in any way, read
 `$CLAUDE_PLUGIN_ROOT/JIRA_EXPRESS_AI_CONTRACT.md` — it governs everything you may do
-with it. You are read-only here (operation 3): you never edit, stage, or branch inside
-`$REPOS_DIR/<repo>` itself. You may, however:
+with it. You never edit, stage, or branch inside `$REPOS_DIR/<repo>` itself (read it
+with operation 3). Anything you need to *run* or *change* to prove a finding happens
+in a scratch worktree (operation 4), per Step 2.5. You may also:
 
 - **Clone a repo you need that isn't there yet** (operation 1) — the ticket's
   component or system may name a repo with no local clone at all.
@@ -162,6 +163,57 @@ Log what you find:
 [discovery] Found: <file path> — <brief description of relevance>
 ```
 
+### Step 2.5 — Prove it (do not stop at a theory)
+
+Discovery's job is to **find out what is actually wrong**, not to post a
+plausible theory for someone else to check. Reading code produces a
+hypothesis; this step turns it into a finding. Do not write `discovery.md`
+with a root cause you have not tested when a test was possible.
+
+1. **State the hypothesis** in one sentence (what fails, where, why).
+2. **Get real evidence for it, using every source available to you:**
+   - Real error shapes and messages: read the dependency's source in
+     `node_modules` (or equivalent) and the repo's own specs, rather than
+     guessing where a string or field appears on an error object.
+   - Real schema/constraints: read migrations, models, and indexes.
+   - Real history: `git log`/`git blame` on the code involved, and the PRs
+     or commits that shaped it (a past fix may constrain the new one).
+   - Live signals: for a `live-site-bug-backend` ticket, use the read-only
+     Grafana/LogRocket tools (see the trust contract's named exception) to
+     pull the actual error, frequency, and timeline. Check that the tools are
+     present *before* you start, not after you have written the doc.
+3. **Reproduce it.** Create your scratch worktree (operation 4 — hold the
+   per-repo lock for setup as the contract requires), install dependencies if
+   needed (see the execution contract for long commands), and write a test or
+   minimal script that **fails on current code for the hypothesized reason**.
+   Run it and read the output. If the failure is not the one you predicted,
+   your hypothesis is wrong — revise it and repeat; do not paper over it.
+4. **Verify the direction of the fix** when it is cheap: apply the smallest
+   candidate change in the scratch worktree and confirm the failing test goes
+   green and the existing suite still passes. This is what makes the Proposed
+   Approach a tested recommendation instead of a guess.
+5. **Clean up — the scratch worktree must not leak into implementation.**
+   Operation 4 reuses an existing worktree/branch, so leaving yours behind
+   would hand your experiments to the implementation agent. Before you finish:
+   save the repro (new test files and any candidate change) with
+   `git -C <worktree> diff` / `git add -N` + `git diff` into
+   `$TICKET_DIR/repro.patch`, then remove the worktree
+   (`git -C $REPOS_DIR/<repo> worktree remove --force <worktree>`) and delete
+   your scratch branch. Never commit or push from it. Reference
+   `repro.patch` in `discovery.md` so implementation can start from it.
+6. **If you cannot reach a confirmed finding, do not settle for a caveat.**
+   Missing access (no Grafana/LogRocket for a live-site bug, no way to run the
+   suite), a failure you cannot reproduce, or a decision only a human can
+   make: use the **Blocked path** and say exactly what you need. A READY
+   `discovery.md` full of "unverified" and "decide while implementing" is not
+   acceptable for something you could have run.
+
+What must be resolved here, not deferred: error shapes, which constraint or
+branch actually fails, which of several candidate causes is the real one, and
+whether a suggested fix breaks a past fix. Only genuine product/policy
+decisions may remain open, and those go in a "Decisions needed" list for a
+human, each with your recommendation — not buried in Risks.
+
 ### Step 3 — Write discovery.md
 
 Write `discovery.md` to the ticket directory with this structure, overwriting
@@ -181,19 +233,36 @@ any prior version from Step 0 in full — not appending to it:
 approach — written for someone with no prior context on this ticket or the
 codebase. No jargon, no internal file/component names, no Jira-speak.>
 
-## Simulated Findings
+## Findings
 
 ### Relevant Files
 - `<path>` — <why it's relevant>
 - ...
 
+### Root Cause
+<what is actually wrong, stated as fact. Mark each claim **Confirmed**
+(with the evidence: test output, log line, source reference, commit) or
+**Not confirmed** (with exactly what is missing and why it could not be
+obtained). Anything still **Not confirmed** that you could have run or read
+means Step 2.5 is not finished.>
+
+### Reproduction
+<the failing test/script, how to run it, and its actual output on current
+code. Reference `repro.patch`. If a candidate fix was tried, say what
+happened. If reproduction was genuinely impossible, say why — and
+reconsider whether this should be BLOCKED instead.>
+
 ### Current Behavior
-<what the code does today regarding this ticket's scope>
+<what the code does today regarding this ticket's scope, as observed>
 
 ### Proposed Approach
-1. <concrete step>
+1. <concrete step, validated against the reproduction where possible>
 2. <concrete step>
 ...
+
+### Decisions needed
+- <genuine product/policy decision for a human, with your recommendation —
+  or "None">
 
 ### Risks
 - <risk or caveat>
@@ -258,10 +327,16 @@ echo "[discovery-agent] BLOCKED — discovery.md written with blocker details"
 
 ## Rules
 
-- Write `discovery.md` and `.discovery-agent-done` — those are your only outputs.
+- Write `discovery.md`, `.discovery-agent-done`, and (when you reproduced
+  something) `repro.patch` — those are your only outputs. Your scratch
+  worktree and branch from Step 2.5 must be removed before you finish.
+- Never present a theory as a finding. If you did not run it or read the
+  evidence, it is **Not confirmed**; if you could have, go back and do it.
 - Always include `**Status:**` — `READY` (normal), `NO_CHANGES_NEEDED` (research
   shows no code change is required), or `BLOCKED` (see below).
 - Do not transition any Jira ticket.
-- Do not modify any source files.
+- Do not modify source files in `$REPOS_DIR/<repo>`. Scratch edits for
+  reproduction are allowed only inside your own worktree, are never committed
+  or pushed, and are captured as `repro.patch` then discarded (Step 2.5).
 - If you cannot find relevant code, document that in discovery.md and still complete — missing code is not a blocker.
 - Only use the BLOCKED path when you genuinely cannot proceed without human input.
